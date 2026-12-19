@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hand Reader Pro</title>
+<style>
+:root{--c:#00e5ff;--m:#ff3df2;--g:#39ff88;--bg:#05070d}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:#cfefff;font-family:"Segoe UI",system-ui,sans-serif}
+header{display:flex;gap:8px;align-items:center;padding:10px 14px;background:#0a1020;border-bottom:1px solid #12315a;flex-wrap:wrap}
+h1{font-size:16px;margin:0 10px 0 0;letter-spacing:3px;color:var(--c);text-shadow:0 0 10px var(--c)}
+button,label.b{background:linear-gradient(135deg,#0077ff,#00c8ff);color:#001;border:0;border-radius:8px;padding:9px 14px;font-weight:700;cursor:pointer;box-shadow:0 0 12px #00b4ff66}
+button:hover,label.b:hover{filter:brightness(1.15)}
+#msg{font-size:13px;color:#8fd;flex:1;min-width:200px}
+main{flex:1;display:flex;min-height:0}
+#view{flex:1;overflow:auto;padding:14px;text-align:center;background:radial-gradient(circle at 50% 0,#0d1a33,#05070d 70%)}
+#page{background:#fff;box-shadow:0 0 30px #00b4ff55;max-width:none}
+aside{width:440px;padding:12px;border-left:1px solid #12315a;background:#070c18;overflow:auto}
+#cam{position:relative;aspect-ratio:4/3;border:1px solid var(--c);border-radius:12px;overflow:hidden;background:#000;box-shadow:0 0 25px #00e5ff55}
+#cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);opacity:.75}
+#hud{position:absolute;inset:0;width:100%;height:100%}
+#stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.s{background:#0b1426;border:1px solid #123;border-radius:10px;padding:8px 10px}
+.s small{display:block;font-size:10px;letter-spacing:2px;color:#5aa}
+.s b{font-size:20px;color:var(--c)}
+#guide{margin-top:12px;font-size:13px;line-height:1.7;color:#9bd}
+#guide span{color:var(--g)}
+@media(max-width:800px){main{flex-direction:column-reverse}aside{width:100%;border-left:0;border-top:1px solid #12315a;max-height:55vh}}
+</style></head><body>
+<header>
+<h1>HAND READER</h1>
+<label class="b">📄 Open PDF / photos<input id="f" type="file" accept="application/pdf,image/*" multiple hidden></label>
+<button id="cb">⚡ START CAMERA</button>
+<button id="pv">◀</button><button id="nx">▶</button>
+<span id="msg">Demo pages loaded. Press START CAMERA.</span>
+</header>
+<main>
+<div id="view"><canvas id="page"></canvas></div>
+<aside>
+<div id="cam"><video id="v" playsinline muted></video><canvas id="hud" width="640" height="480"></canvas></div>
+<div id="stats">
+<div class="s"><small>MODE</small><b id="sm">OFFLINE</b></div>
+<div class="s"><small>PINCH</small><b id="sp">–</b></div>
+<div class="s"><small>ZOOM</small><b id="sz">1.0×</b></div>
+<div class="s"><small>PAGE</small><b id="sg">–</b></div>
+</div>
+<div id="guide">
+<span>ZOOM</span> – curl middle, ring &amp; little finger; thumb + index apart = zoom in, together = zoom out.<br>
+<span>NEXT / PREVIOUS</span> – open hand, swipe left / right.<br>
+<span>SCROLL</span> – open hand, swipe up / down.
+</div>
+</aside>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script type="module">
+import {HandLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const $=id=>document.getElementById(id),view=$("view"),cv=$("page"),msg=$("msg");
+let pages=[],idx=0,zoom=1,shown=1,busy=false;
+for(let i=1;i<=5;i++)pages.push({demo:i});
+
+$("f").onchange=async e=>{
+  const np=[];
+  try{
+    for(const f of e.target.files){
+      if(f.type==="application/pdf"){
+        const d=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+        for(let i=1;i<=d.numPages;i++)np.push({d,n:i});
+      }else{const img=new Image();img.src=URL.createObjectURL(f);await img.decode();np.push({img});}
+    }
+  }catch(err){msg.textContent="Could not open that file: "+err.message;return;}
+  if(np.length){pages=np;idx=0;zoom=1;render();}
+};
+async function render(){
+  if(busy){return;}busy=true;
+  try{
+    const p=pages[idx],fit=view.clientWidth-30,z=zoom;shown=z;
+    if(p.img){
+      const w=fit*z,h=w*p.img.height/p.img.width;
+      cv.width=w;cv.height=h;cv.getContext("2d").drawImage(p.img,0,0,w,h);
+    }else if(p.demo){
+      const w=fit*z,h=w*1.3;cv.width=w;cv.height=h;const c=cv.getContext("2d");
+      c.fillStyle="#fff";c.fillRect(0,0,w,h);c.fillStyle="#0a3d7a";c.font=`bold ${w*.35}px sans-serif`;c.textAlign="center";
+      c.fillText(p.demo,w/2,h*.4);c.font=`${w*.05}px sans-serif`;c.fillStyle="#555";c.fillText("Demo page – open your own PDF or photo",w/2,h*.5);
+      c.fillStyle="#ccd";for(let y=h*.6;y<h*.95;y+=w*.06)c.fillRect(w*.1,y,w*.8,w*.015);
+    }else{
+      const pg=await p.d.getPage(p.n),s=fit/pg.getViewport({scale:1}).width*z,vp=pg.getViewport({scale:s});
+      const t=document.createElement("canvas");t.width=vp.width;t.height=vp.height;
+      await pg.render({canvasContext:t.getContext("2d"),viewport:vp}).promise;
+      cv.width=t.width;cv.height=t.height;cv.getContext("2d").drawImage(t,0,0);
+    }
+  }catch(err){msg.textContent="Render error: "+err.message;}
+  busy=false;
+  $("sg").textContent=`${idx+1}/${pages.length}`;$("sz").textContent=zoom.toFixed(1)+"×";
+  if(Math.abs(zoom-shown)>0.05)render();
+}
+function go(d){const n=idx+d;if(n<0||n>=pages.length)return false;idx=n;view.scrollTo(0,0);render();return true;}
+$("nx").onclick=()=>go(1);$("pv").onclick=()=>go(-1);
+addEventListener("keydown",e=>{if(e.key==="ArrowRight")go(1);if(e.key==="ArrowLeft")go(-1);});
+render();
+
+// ---------- hand tracking + HUD ----------
+const hud=$("hud"),g=hud.getContext("2d"),W=640,H=480;
+let hl,hist=[],trail=[],cool=0,flash=null,lastVT=-1,fpsT=performance.now(),frames=0,fps=0;
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const curled=(l,t,p)=>l[t].y>l[p].y;
+const X=p=>(1-p.x)*W,Y=p=>p.y*H;
+
+$("cb").onclick=async()=>{
+  $("cb").disabled=true;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    msg.textContent="This browser/view blocks the camera. Download the file and open it directly in Chrome or Edge.";$("cb").disabled=false;return;}
+  try{
+    msg.textContent="Loading AI hand model…";
+    const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    const opts=d=>({baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:d},runningMode:"VIDEO",numHands:1});
+    try{hl=await HandLandmarker.createFromOptions(fs,opts("GPU"));}catch(e){hl=await HandLandmarker.createFromOptions(fs,opts("CPU"));}
+  }catch(err){msg.textContent="Could not load the hand model. Check your internet connection. ("+err.message+")";$("cb").disabled=false;return;}
+  try{
+    const v=$("v");v.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:"user"}});
+    await v.play();
+  }catch(err){
+    msg.textContent=err.name==="NotAllowedError"?"Camera blocked. Click the lock icon in the address bar, allow Camera, then reload.":
+      err.name==="NotFoundError"?"No camera found.":"Camera error: "+err.message;
+    $("cb").disabled=false;return;
+  }
+  $("cb").style.display="none";msg.textContent="Tracking active. Show your hand.";loop();
+};
+
+function glow(col,b){g.shadowColor=col;g.shadowBlur=b;g.strokeStyle=col;g.fillStyle=col;}
+function corners(col){glow(col,10);g.lineWidth=3;const s=34,m=10;
+  [[m,m,1,1],[W-m,m,-1,1],[m,H-m,1,-1],[W-m,H-m,-1,-1]].forEach(([x,y,a,b])=>{g.beginPath();g.moveTo(x,y+s*b);g.lineTo(x,y);g.lineTo(x+s*a,y);g.stroke();});}
+function loop(){
+  const v=$("v"),now=performance.now();
+  if(v.currentTime!==lastVT){
+    lastVT=v.currentTime;
+    const r=hl.detectForVideo(v,now);
+    frames++;if(now-fpsT>1000){fps=frames;frames=0;fpsT=now;}
+    draw(r.landmarks[0],now);
+  }
+  requestAnimationFrame(loop);
+}
+function draw(l,now){
+  g.clearRect(0,0,W,H);g.shadowBlur=0;
+  let mode="SEARCHING",col="#00e5ff";
+  // scanning line
+  const sy=(now/6)%H;g.fillStyle="rgba(0,229,255,.07)";g.fillRect(0,sy,W,30);
+  if(l){
+    const size=dist(l[0],l[9]);
+    const zmode=curled(l,12,10)&&curled(l,16,14)&&curled(l,20,18);
+    mode=zmode?"ZOOM":"MOVE";col=zmode?"#ff3df2":"#39ff88";
+    // skeleton
+    glow(col,14);g.lineWidth=3;
+    HandLandmarker.HAND_CONNECTIONS.forEach(c=>{g.beginPath();g.moveTo(X(l[c.start]),Y(l[c.start]));g.lineTo(X(l[c.end]),Y(l[c.end]));g.stroke();});
+    l.forEach((p,i)=>{g.beginPath();g.arc(X(p),Y(p),i%4===0&&i?7:4,0,7);g.fill();});
+    // palm trail
+    trail.push({x:X(l[9]),y:Y(l[9])});if(trail.length>25)trail.shift();
+    trail.forEach((p,i)=>{g.globalAlpha=i/trail.length*.6;g.beginPath();g.arc(p.x,p.y,10*i/trail.length+2,0,7);g.fill();});g.globalAlpha=1;
+    if(zmode){
+      const ratio=dist(l[4],l[8])/size;
+      const target=Math.min(4,Math.max(.5,.5+(ratio-.2)*2.2));
+      zoom+=(target-zoom)*.15;hist=[];
+      // pinch line + readout
+      const a=l[4],b=l[8],mx=(X(a)+X(b))/2,my=(Y(a)+Y(b))/2;
+      glow("#ffe600",16);g.lineWidth=4;g.setLineDash([8,6]);g.beginPath();g.moveTo(X(a),Y(a));g.lineTo(X(b),Y(b));g.stroke();g.setLineDash([]);
+      g.font="bold 22px monospace";g.fillText((ratio*100|0)+"%",mx+12,my-12);
+      $("sp").textContent=(ratio*100|0)+"%";
+      if(Math.abs(zoom-shown)>.05)render();else $("sz").textContent=zoom.toFixed(1)+"×";
+    }else{
+      $("sp").textContent="–";
+      hist.push({x:1-l[9].x,y:l[9].y,t:now});hist=hist.filter(h=>now-h.t<350);
+      const a=hist[0],b=hist[hist.length-1];
+      if(now>cool&&hist.length>3){
+        const dx=b.x-a.x,dy=b.y-a.y;
+        if(Math.abs(dx)>.3&&Math.abs(dx)>Math.abs(dy)*1.5){
+          const ok=go(dx<0?1:-1);flash={t:now,txt:dx<0?"NEXT PAGE ▶":"◀ PREVIOUS PAGE",c:"#39ff88"};
+          if(!ok)flash.txt="END OF DOCUMENT";cool=now+900;hist=[];
+        }else if(Math.abs(dy)>.25&&Math.abs(dy)>Math.abs(dx)*1.5){
+          view.scrollBy({top:(dy>0?1:-1)*view.clientHeight*.6,behavior:"smooth"});
+          flash={t:now,txt:dy>0?"SCROLL ▼":"SCROLL ▲",c:"#00e5ff"};cool=now+700;hist=[];
+        }
+      }
+    }
+  }else{hist=[];trail=[];$("sp").textContent="–";}
+  corners(col);
+  // zoom gauge
+  glow(col,8);g.lineWidth=2;g.strokeRect(20,H-34,200,14);g.fillRect(22,H-32,Math.max(2,(zoom-.5)/3.5*196),10);
+  g.shadowBlur=0;g.font="bold 14px monospace";g.fillStyle=col;
+  g.fillText(`MODE: ${mode}`,20,34);g.fillText(`ZOOM ${zoom.toFixed(1)}×   FPS ${fps}`,20,H-42);
+  g.fillText(`PAGE ${idx+1}/${pages.length}`,W-130,34);
+  if(flash){const age=now-flash.t;if(age<900){g.globalAlpha=1-age/900;glow(flash.c,20);g.font="bold 40px sans-serif";g.textAlign="center";g.fillText(flash.txt,W/2,H/2);g.textAlign="left";g.globalAlpha=1;}else flash=null;}
+  $("sm").textContent=mode;$("sm").style.color=col;
+}
+</script></body></html>
