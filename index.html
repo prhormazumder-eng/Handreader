@@ -39,7 +39,7 @@ button,label.b{background:linear-gradient(135deg,#0077ff,#00c8ff);color:#001;bor
 import {HandLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 const $=id=>document.getElementById(id),view=$("view"),cv=$("page"),msg=$("msg"),chip=$("chip"),toastEl=$("toast");
-const FLIP_SWIPE=false; // false: hand left->right = NEXT page. Change to true to reverse.
+const RIGHT_IS_NEXT=false; // false: hand to the RIGHT = previous page, hand to the LEFT = next page. true = reverse.
 const vw=()=>view.clientWidth,vh=()=>view.clientHeight,baseW=()=>Math.max(100,vw()-16);
 let pages=[],idx=0,chipT="";
 for(let i=1;i<=5;i++)pages.push({demo:i});
@@ -111,13 +111,13 @@ function pose(l){
   const i=out(l,8,6),m=out(l,12,10),r=out(l,16,14),p=out(l,20,18);
   if(!i&&!m&&!r&&!p)return "FREEZE";   // fist
   if(i&&!m&&!r&&!p)return "ZOOM";      // thumb + index, others curled
-  if(i&&m)return "MOVE";               // open hand
+  if(i&&m&&!r&&!p)return "NAV";        // two fingers (V sign)
   return "OTHER";
 }
-let mode="NONE",cand="",candN=0,hist=[],cool=0,z0=1,r0=.5,rS=.5,fxS=0,fyS=0;
+let mode="NONE",cand="",candN=0,hist=[],cool=0,anchorY=.5,joy=0,lastDir=0,lastT=0,lastFrame=0,z0=1,r0=.5,rS=.5,fxS=0,fyS=0;
 const zinfo=l=>({r:D(l[4],l[8])/(D(l[0],l[9])||.1),fx:(1-(l[4].x+l[8].x)/2)*vw(),fy:(l[4].y+l[8].y)/2*vh()});
 function enter(p,l){
-  mode=p;hist=[];
+  mode=p;hist=[];joy=0;if(p==="NAV")anchorY=l[9].y;
   if(p==="ZOOM"){const m=zinfo(l);z0=S.z;r0=Math.max(.12,m.r);rS=m.r;fxS=m.fx;fyS=m.fy;S.scrollT=null;}
   if(p==="FREEZE")toast("FROZEN ✊","#ffe600");
 }
@@ -128,30 +128,35 @@ function doZoom(l){
   const target=Math.min(6,Math.max(.5,z0*Math.pow(rS/r0,1.6)));
   zoomAt(S.z+(target-S.z)*.3,fxS,fyS);              // zoom happens where your fingers are
 }
-function doMove(l,now){
-  hist.push({t:now,x:1-l[9].x,y:l[9].y});
+function doNav(l,now){
+  const y=l[9].y,off=y-anchorY,ex=Math.max(0,Math.abs(off)-.07);
+  joy=Math.sign(off)*Math.min(ex,.25)*vh()*7;       // hand above start point = scroll up, below = scroll down; back to start = stop
+  if(joy)S.scrollT=null;
+  hist.push({t:now,x:1-l[9].x,y});
   while(hist.length&&now-hist[0].t>300)hist.shift();
   if(now<cool||hist.length<4)return;
-  const a=hist[0],b=hist[hist.length-1],dt=(b.t-a.t)/1000||.01,dx=b.x-a.x,dy=b.y-a.y,ax=Math.abs(dx),ay=Math.abs(dy);
-  if(ax>.16&&ax>ay*1.4&&ax/dt>.9){
-    const dir=(dx>0?1:-1)*(FLIP_SWIPE?-1:1);
+  const a=hist[0],b=hist[hist.length-1],dt=(b.t-a.t)/1000||.01,dx=b.x-a.x,ax=Math.abs(dx),ay=Math.abs(b.y-a.y);
+  if(ax>.14&&ax>ay*1.4&&ax/dt>.8){                  // quick flick = ONE page each time
+    const dir=(dx>0?-1:1)*(RIGHT_IS_NEXT?-1:1);
+    if(dir===-lastDir&&now-lastT<700){hist=[];return;} // ignore the hand coming back
     if(go(dir))toast(dir>0?"NEXT PAGE ▶":"◀ PREVIOUS PAGE","#39ff88");else toast("END","#ffe600");
-    cool=now+500;hist=[];
-  }else if(ay>.14&&ay>ax*1.4&&ay/dt>.8){scrollPage(dy>0?1:-1);cool=now+500;hist=[];}
+    lastDir=dir;lastT=now;cool=now+350;hist=[];
+  }
 }
 function handle(l,now){
-  if(!l){if(mode!=="HOLD"){mode="HOLD";hist=[];cand="";}drawHud(null);return;} // hand gone = view stays frozen
+  if(!l){if(mode!=="HOLD"){mode="HOLD";hist=[];cand="";joy=0;}drawHud(null);return;} // hand gone = view stays frozen
   const p=pose(l);
   if(p!=="OTHER"){if(p===cand)candN++;else{cand=p;candN=1;}if(candN>=3&&p!==mode)enter(p,l);}
-  if(mode==="ZOOM")doZoom(l);else if(mode==="MOVE")doMove(l,now);
+  if(mode==="ZOOM")doZoom(l);else if(mode==="NAV")doNav(l,now);
   drawHud(l);
 }
 
 // ---------- light HUD ----------
 const hud=$("hud"),g=hud.getContext("2d");let W=320,H=240;hud.width=W;hud.height=H;
-const COL={ZOOM:"#ff3df2",MOVE:"#39ff88",FREEZE:"#ffe600"},LABEL={ZOOM:"ZOOM",MOVE:"MOVE",FREEZE:"FROZEN",HOLD:"NO HAND - FROZEN",NONE:"READY"};
+const COL={ZOOM:"#ff3df2",NAV:"#39ff88",FREEZE:"#ffe600"},LABEL={ZOOM:"ZOOM",NAV:"2 FINGERS",FREEZE:"FROZEN",HOLD:"NO HAND - FROZEN",NONE:"READY"};
 function drawHud(l){
   g.clearRect(0,0,W,H);const col=COL[mode]||"#00e5ff";
+  if(mode==="NAV"){g.fillStyle="rgba(57,255,136,.12)";g.fillRect(0,(anchorY-.07)*H,W,.14*H);}
   if(l){
     const P=l.map(p=>[(1-p.x)*W,p.y*H]);g.lineCap="round";g.strokeStyle=col;
     for(const [w,a] of [[7,.25],[2.5,1]]){g.lineWidth=w;g.globalAlpha=a;g.beginPath();for(const c of HandLandmarker.HAND_CONNECTIONS){g.moveTo(P[c.start][0],P[c.start][1]);g.lineTo(P[c.end][0],P[c.end][1]);}g.stroke();}
@@ -168,7 +173,8 @@ function drawHud(l){
 // ---------- main loop ----------
 let hl=null,lastVT=-1;
 function loop(){
-  const now=performance.now(),v=$("v");
+  const now=performance.now(),v=$("v"),fdt=Math.min(.05,(now-lastFrame)/1000);lastFrame=now;
+  if(joy&&mode==="NAV")S.y-=joy*fdt;
   if(hl&&v.readyState>=2&&v.currentTime!==lastVT){lastVT=v.currentTime;handle(hl.detectForVideo(v,now).landmarks[0],now);}
   if(S.scrollT!=null){S.y+=(S.scrollT-S.y)*.25;if(Math.abs(S.scrollT-S.y)<1){S.y=S.scrollT;S.scrollT=null;}}
   if(!S.busy&&Math.abs(S.z-S.rz)/S.rz>.04&&now-S.lastChange>300)render();
